@@ -5,7 +5,7 @@ Hand in (or link repo with):
 | Artifact | Path |
 |----------|------|
 | Workflow import | [`workflow/mysivi_ad_analyzer.json`](workflow/mysivi_ad_analyzer.json) |
-| Report PDF | [`report/mysivi_ad_analysis_report.pdf`](report/mysivi_ad_analysis_report.pdf) |
+| Report PDF | [`report/mysivi_ad_analysis_report.pdf`](report/mysivi_ad_analysis_report.pdf) (print export of HTML; standard system fonts) |
 | Results JSON | [`report/mysivi_ad_analysis_results.json`](report/mysivi_ad_analysis_results.json) |
 | Setup | [`README.md`](README.md) |
 | Loom | Your link (see [`docs/LOOM_RECORDING.md`](docs/LOOM_RECORDING.md)) |
