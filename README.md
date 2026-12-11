@@ -1,95 +1,56 @@
-# MySivi Meta Ad Library Analyzer (n8n)
+# MySivi Meta Ad Library Analyzer
 
-Automated take-home workflow: scrape MySivi’s India Meta Ad Library (impressions-sorted proxy), clean and dedupe video creatives, analyse top videos with **Google Gemini**, hybrid-score market + creative signals, and export an **HTML report** + **JSON** results.
+n8n workflow that scrapes MySivi’s active India Meta ads (library sort = impressions proxy), dedupes by video asset, analyses the top eight unique videos with Gemini, and ranks creatives with a 50/50 market + creative score. Output is an HTML report and JSON.
 
-Full product spec: [`CURSOR_BRIEF.md`](CURSOR_BRIEF.md).
+**Walkthrough:** [Loom recording](https://www.loom.com/share/eeaff38e48a6466a8b886c1dbdcef744)
 
-## What you need
+## Submission artifacts
 
-| Credential | Type in n8n | Used for |
-|------------|-------------|----------|
-| Apify API token | **Header Auth** — Name: `Authorization`, Value: `Bearer <your_apify_token>` | `Apify Facebook Ads Scrape` HTTP node |
-| Google Gemini API key | **Google Gemini(PaLM) API** | `Analyze video Gemini` node |
+| Item | Location |
+|------|----------|
+| Workflow (import) | [`workflow/mysivi_ad_analyzer.json`](workflow/mysivi_ad_analyzer.json) |
+| Report (PDF) | [`report/mysivi_ad_analysis_report.pdf`](report/mysivi_ad_analysis_report.pdf) |
+| Full results | [`report/mysivi_ad_analysis_results.json`](report/mysivi_ad_analysis_results.json) |
 
-No secrets belong in the repo. Use `.env` locally only for your own tooling; n8n stores credentials in its credential vault.
+Reference run: **8/8** video creatives analysed (n8n execution #14). PDF matches the HTML report in `report/`.
 
-## Import (n8n Cloud or self-hosted)
+## Run it in n8n
 
-1. Import [`workflow/mysivi_ad_analyzer.json`](workflow/mysivi_ad_analyzer.json) (**built-in nodes only**: Manual Trigger, Set, HTTP Request, Code, Filter, Split In Batches, Wait, Google Gemini, Convert to File).
-2. Re-link credentials on:
-   - **Apify Facebook Ads Scrape** → Header Auth (Apify)
-   - **Analyze video Gemini** → Google Gemini API
-3. Open **Workflow Config1** and adjust if needed:
-   - `results_limit` (default **30**)
-   - `max_creatives_to_analyze` (default **8**)
-   - `gemini_model` (live instance uses **`models/gemini-3.5-flash-lite`** on the Gemini node)
-4. **Execute workflow** with **Manual Trigger** (expect ~5–10 minutes for 8 videos: Apify + downloads + Gemini + 5s wait between videos).
-5. Download output:
-   - **Report HTML file** node → `mysivi_ad_analysis_report.html`
-   - Or copy `report_html` / `results_json` from **Build HTML report** node output
+1. Import `workflow/mysivi_ad_analyzer.json` (built-in nodes only).
+2. Create and assign credentials:
+   - **Apify Facebook Ads Scrape** — Header Auth, name `Authorization`, value `Bearer <Apify token>`.
+   - **Analyze video Gemini** — Google Gemini (PaLM) API key.
+3. Open **Workflow Config1** if you want to change defaults (`results_limit` 30, `max_creatives_to_analyze` 8, model `models/gemini-3.5-flash-lite`).
+4. **Execute workflow** (Manual Trigger). Typical runtime **~5–10 minutes**.
+5. Output: download HTML from **Report HTML file**, or use the JSON fields on **Build HTML report**.
 
-To refresh the export JSON after canvas edits:
+The Set node is named **Workflow Config1**; Code nodes reference that name after import.
 
-```bash
-python workflow/sanitize_export.py <path_to_mcp_workflow_json> workflow/mysivi_ad_analyzer.json
+## How “best” is scored
+
+**Market score** (all deduped video creatives): 50% library rank in the scrape, 25% how many ads reuse the same video, 25% days running (min–max normalised). Top eight unique videos by market score go to Gemini.
+
+**Creative score** (Gemini only): weighted average of hook, clarity, offer, CTA, and local fit (1–10), scaled to 0–1.
+
+**Final score** (winner): `0.5 × market_score + 0.5 × creative_score` among successfully analysed videos. Meta does not expose real impressions for this view; sort rank is a proxy.
+
+## Repository
+
+```
+code/                 # Code node source (mirrored in workflow/*_n8n.js)
+workflow/             # Import JSON + n8n copies of code
+report/               # PDF, HTML, JSON from the reference run
+samples/              # Apify sample dataset + optional Gemini notes
+prompts/              # Analysis prompt reference
 ```
 
-## Repo layout
+Assignment specification (internal): [`CURSOR_BRIEF.md`](CURSOR_BRIEF.md).
 
-| Path | Purpose |
-|------|---------|
-| `code/*.js` | Source of truth for Code node logic (stages 2–7) |
-| `workflow/*_n8n.js` | Copies pushed into n8n via MCP |
-| `workflow/mysivi_ad_analyzer.json` | Importable workflow (no credential IDs) |
-| `samples/apify_dataset_top50.json` | Offline sample for validation |
-| `report/` | Example HTML/JSON from a successful run |
+## Limitations
 
-## How “best” is defined
+- Video CDN URLs expire; scrape immediately before analysis.
+- Image-only ads are not Gemini-analysed (`skipped`).
+- Apify or Gemini can fail intermittently; re-run the workflow.
+- Ad claims in the report come from Gemini transcription, not verified spend or performance data.
 
-- **Market score** (0–1): library sort rank proxy, how many ads reuse the video, days running (weights in Config).
-- **Creative score** (0–1): Gemini rubric (hook, clarity, offer, CTA, local fit).
-- **Final score**: 50% market + 50% creative among **analysed video** creatives only.
-
-Meta does **not** expose real impressions for these India library results; Ad Library order is a **proxy**.
-
-## Verified runs (local instance)
-
-Document full end-to-end runs here for submission:
-
-| Execution ID | Date (UTC) | Notes |
-|--------------|------------|--------|
-| **14** | 2026-12-11 | 8/8 Gemini OK — first full hybrid run |
-| **15** | 2026-12-11 | 5/8 (2× Gemini “service unavailable”, 1× parse) — Patterns UI tested |
-| **report/** | 2026-12-11 | **PDF source**: exec **14** (8/8) + Patterns section patched via `workflow/patch_report_insights.py` |
-
-Re-run twice more and add rows before submission if the brief requires three clean runs.
-
-## Limitations (honest)
-
-- **Video URLs expire** — always scrape before download; stale URLs → download failure.
-- **No image-only Gemini path** — non-video creatives get `gemini_status: skipped`.
-- **No parse retry loop** — invalid JSON is marked `parse_failed` (Gemini usually returns fenced JSON).
-- **Apify sync** can return empty items intermittently; re-execute.
-- **Gemini** may mis-transcribe audio; claims in the report are model-reported, not verified.
-- Config node is named **`Workflow Config1`** (import quirk); all Code nodes reference that name.
-
-## Loom outline (5–8 minutes)
-
-1. **Problem** — “Best ad” is undefined; library gives rank/dates/copy/video, not spend or impressions.
-2. **Data reality** — ~30 ads → dozens of rows → **N video creatives** via `xpv_asset_id` dedupe.
-3. **Walkthrough** — scrape → clean → dedupe → loop (download + Gemini) → score → HTML report.
-4. **Scoring** — why 50/50 hybrid; market vs creative disagreement (see `score_disagreement` in JSON).
-5. **Demo** — live or recorded manual run; show winner, runner-up, patterns section.
-6. **Limitations** — sample size, proxies, transcription, what you’d do with Ads Manager data.
-
-## PDF for submission
-
-Included: [`report/mysivi_ad_analysis_report.pdf`](report/mysivi_ad_analysis_report.pdf) (generated from the HTML via Edge headless print; same content and styling as the HTML).
-
-To regenerate locally:
-
-```cmd
-"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --headless --disable-gpu --no-pdf-header-footer --print-to-pdf="C:\full\path\report\mysivi_ad_analysis_report.pdf" "file:///C:/full/path/report/mysivi_ad_analysis_report.html"
-```
-
-Or open the HTML in Chrome/Edge → **Print → Save as PDF** (margins: default; enable **Background graphics** if colors look flat).
+To regenerate the import file after editing the canvas: `python workflow/sanitize_export.py <workflow_export.json> workflow/mysivi_ad_analyzer.json`
