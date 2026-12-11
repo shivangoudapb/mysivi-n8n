@@ -1,0 +1,14 @@
+.env
+samples/videos/
+*.mp4
+.DS_Store
+Thumbs.db
+
+# Local dev / MCP payloads (not for submission)
+workflow/pin_*.json
+workflow/stage4_ops*.json
+workflow/mcp_*.json
+workflow/op*.json
+workflow/patch_*.json
+workflow/fix_config*.json
+workflow/code_lens.json

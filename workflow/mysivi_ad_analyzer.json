@@ -1,0 +1,481 @@
+{
+  "name": "MySivi Ad Library Analyzer",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "09a716d7-e590-42ff-810c-08cd72c289be",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg1",
+              "name": "ad_library_url",
+              "type": "string",
+              "value": "https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=IN&is_targeted_country=false&media_type=all&q=%22MySivi%22&search_type=keyword_exact_phrase&sort_data[mode]=total_impressions&sort_data[direction]=desc"
+            },
+            {
+              "id": "cfg2",
+              "name": "results_limit",
+              "type": "number",
+              "value": 30
+            },
+            {
+              "id": "cfg3",
+              "name": "max_creatives_to_analyze",
+              "type": "number",
+              "value": 8
+            },
+            {
+              "id": "cfg4",
+              "name": "scrape_date",
+              "type": "string",
+              "value": "={{ $now.toFormat(\"yyyy-MM-dd\") }}"
+            },
+            {
+              "id": "cfg5",
+              "name": "gemini_model",
+              "type": "string",
+              "value": "models/gemini-3.5-flash-lite"
+            },
+            {
+              "id": "cfg6",
+              "name": "weights",
+              "type": "object",
+              "value": "={{ { market: 0.5, creative: 0.5 } }}"
+            },
+            {
+              "id": "cfg7",
+              "name": "market_weights",
+              "type": "object",
+              "value": "={{ { best_rank: 0.5, ad_count: 0.25, longevity: 0.25 } }}"
+            },
+            {
+              "id": "cfg8",
+              "name": "creative_weights",
+              "type": "object",
+              "value": "={{ { hook: 0.30, clarity: 0.20, offer: 0.15, cta: 0.15, local_fit: 0.20 } }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "93816827-3e63-4f95-a1b1-e96aa24ae74a",
+      "name": "Workflow Config1",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        672,
+        -288
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/apify~facebook-ads-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "timeout",
+              "value": "300"
+            },
+            {
+              "name": "memory",
+              "value": "1024"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { startUrls: [{ url: $(\"Workflow Config1\").first().json.ad_library_url }], resultsLimit: $(\"Workflow Config1\").first().json.results_limit, isDetailsPerAd: false, includeAboutPage: false, onlyTotal: false, enrichWithEcommerceData: false } }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "id": "57b69687-5843-41a4-a060-97fda2cc1b11",
+      "name": "Apify Facebook Ads Scrape",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        944,
+        -288
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Apify API (Header Auth)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const config = $('Workflow Config1').first().json;\nconst scrapeDateStr = config.scrape_date || $now.toFormat('yyyy-MM-dd');\nconst scrapeDate = new Date(scrapeDateStr + 'T12:00:00Z');\n\nconst ads = $input.all()\n  .map((item) => item.json)\n  .filter((ad) => ad.adArchiveID || ad.adArchiveId);\n\nfunction detectLanguage(text) {\n  if (!text || typeof text !== 'string') return ['unknown'];\n  const langs = [];\n  if (/[\\u0900-\\u097F]/.test(text)) langs.push('devanagari');\n  if (/[\\u0C80-\\u0CFF]/.test(text)) langs.push('kannada');\n  if (/[\\u0C00-\\u0C7F]/.test(text)) langs.push('telugu');\n  if (/[\\u0B80-\\u0BFF]/.test(text)) langs.push('tamil');\n  if (/[\\u0980-\\u09FF]/.test(text)) langs.push('bengali');\n  if (/[\\u0D00-\\u0D7F]/.test(text)) langs.push('malayalam');\n  if (/[\\u0A80-\\u0AFF]/.test(text)) langs.push('gujarati');\n  if (/[\\u0A00-\\u0A7F]/.test(text)) langs.push('punjabi');\n  if (/[\\u0D80-\\u0DFF]/.test(text)) langs.push('sinhala');\n  if (langs.length === 0) {\n    const lower = text.toLowerCase();\n    if (/\\b(aap|kya|sirf|mein|shuru|bolo|english)\\b/.test(lower)) langs.push('hinglish_latin');\n    else if (/\\b(korun|theke|taka|bhai)\\b/.test(lower)) langs.push('bengali_latin');\n    else langs.push('latin');\n  }\n  return langs;\n}\n\nfunction storeFromUrl(url) {\n  if (!url) return 'unknown';\n  const u = String(url).toLowerCase();\n  if (u.includes('play.google.com')) return 'play';\n  if (u.includes('itunes.apple.com') || u.includes('apps.apple.com')) return 'apple';\n  return 'unknown';\n}\n\nfunction pickCopy(snap, card) {\n  const title = (card && card.title) || snap.title || '';\n  const body = (card && card.body) || snap.body?.text || '';\n  const cta = (card && card.ctaText) || snap.ctaText || '';\n  const linkUrl = (card && card.linkUrl) || snap.linkUrl || '';\n  return { title, body, cta_button: cta, link_url: linkUrl };\n}\n\nconst records = [];\nlet rank = 0;\n\nfor (const ad of ads) {\n  rank += 1;\n  const adId = String(ad.adArchiveID || ad.adArchiveId);\n  const snap = ad.snapshot || {};\n  const baseTitle = snap.title || '';\n  const baseBody = snap.body?.text || '';\n  const isCatalog =\n    baseTitle.includes('{{product') || baseBody.includes('{{product');\n\n  const startUnix = ad.startDate;\n  let startDate = null;\n  let daysRunning = null;\n  if (startUnix) {\n    const sd = new Date(startUnix * 1000);\n    startDate = sd.toISOString().slice(0, 10);\n    daysRunning = Math.max(\n      0,\n      Math.floor((scrapeDate.getTime() - sd.getTime()) / 86400000),\n    );\n  }\n\n  const platforms = ad.publisherPlatform || [];\n  const pageName = ad.pageName || snap.pageName || '';\n  const pageLikes = snap.pageLikeCount ?? null;\n  const languageGuess = detectLanguage(baseTitle + ' ' + baseBody);\n\n  const mediaSources = [];\n  const cards = Array.isArray(snap.cards) ? snap.cards : [];\n  cards.forEach((card, idx) => {\n    mediaSources.push({ card, cardIndex: idx, source: 'cards' });\n  });\n  if (mediaSources.length === 0 && Array.isArray(snap.videos)) {\n    snap.videos.forEach((vid, idx) => {\n      mediaSources.push({ card: vid, cardIndex: idx, source: 'videos' });\n    });\n  }\n  if (mediaSources.length === 0 && Array.isArray(snap.images)) {\n    snap.images.forEach((img, idx) => {\n      mediaSources.push({ card: img, cardIndex: idx, source: 'images' });\n    });\n  }\n\n  if (mediaSources.length === 0) {\n    const copy = pickCopy(snap, null);\n    records.push({\n      json: {\n        ad_id: adId,\n        rank,\n        page_name: pageName,\n        page_likes: pageLikes,\n        start_date: startDate,\n        days_running: daysRunning,\n        platforms,\n        platform_count: platforms.length,\n        store: storeFromUrl(copy.link_url),\n        display_format: snap.displayFormat || '',\n        title: copy.title,\n        body: copy.body,\n        cta_button: copy.cta_button,\n        link_url: copy.link_url,\n        media_type: 'none',\n        video_sd_url: null,\n        video_hd_url: null,\n        preview_image_url: null,\n        card_index: null,\n        language_guess: languageGuess,\n        is_catalog_template: isCatalog,\n        scrape_date: scrapeDateStr,\n      },\n    });\n    continue;\n  }\n\n  for (const { card, cardIndex, source } of mediaSources) {\n    const copy = pickCopy(snap, card);\n    const videoSd = card.videoSdUrl || card.video_sd_url || null;\n    const videoHd = card.videoHdUrl || card.video_hd_url || null;\n    const preview =\n      card.videoPreviewImageUrl ||\n      card.resizedImageUrl ||\n      card.originalImageUrl ||\n      null;\n\n    let mediaType = 'unknown';\n    if (videoSd || videoHd) mediaType = 'video';\n    else if (card.originalImageUrl || card.resizedImageUrl) mediaType = 'image';\n\n    records.push({\n      json: {\n        ad_id: adId,\n        rank,\n        page_name: pageName,\n        page_likes: pageLikes,\n        start_date: startDate,\n        days_running: daysRunning,\n        platforms,\n        platform_count: platforms.length,\n        store: storeFromUrl(copy.link_url),\n        display_format: snap.displayFormat || '',\n        title: copy.title,\n        body: copy.body,\n        cta_button: copy.cta_button,\n        link_url: copy.link_url,\n        media_type: mediaType,\n        video_sd_url: videoSd,\n        video_hd_url: videoHd,\n        preview_image_url: preview,\n        card_index: cardIndex,\n        media_source: source,\n        language_guess: detectLanguage(copy.title + ' ' + copy.body),\n        is_catalog_template: isCatalog,\n        scrape_date: scrapeDateStr,\n      },\n    });\n  }\n}\n\nreturn records;"
+      },
+      "id": "af7b0227-51f6-4e10-8249-775d50021884",
+      "name": "Clean and enrich ads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1232,
+        -288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nstaticData.geminiParseResults = [];\n\nconst config = $('Workflow Config1').first().json;\nconst maxAnalyze = Number(config.max_creatives_to_analyze) || 8;\nconst marketWeights = config.market_weights || {\n  best_rank: 0.5,\n  ad_count: 0.25,\n  longevity: 0.25,\n};\n\nconst rows = $input.all().map((i) => i.json);\n\nfunction parseEfgFromUrl(url) {\n  if (!url) return null;\n  try {\n    const match = String(url).match(/[?&]efg=([^&]+)/i);\n    if (!match) return null;\n    let efg = decodeURIComponent(match[1].replace(/\\+/g, ' '));\n    const jsonStr = Buffer.from(efg, 'base64').toString('utf8');\n    return JSON.parse(jsonStr);\n  } catch {\n    return null;\n  }\n}\n\nfunction fallbackKey(row) {\n  const duration =\n    row._duration_s != null ? String(row._duration_s) : 'na';\n  const title = (row.title || '').slice(0, 80);\n  const body = (row.body || '').slice(0, 80);\n  return `copy:${title}|${body}|${duration}`;\n}\n\n// Ads used for rank denominator (non-catalog, unique ranks)\nconst nonCatalogAdRanks = new Set();\nfor (const r of rows) {\n  if (r.is_catalog_template) continue;\n  nonCatalogAdRanks.add(r.rank);\n}\nconst N = Math.max(nonCatalogAdRanks.size, 1);\n\nconst enriched = rows.map((r) => {\n  const videoUrl = r.video_sd_url || r.video_hd_url || null;\n  const efg = parseEfgFromUrl(videoUrl);\n  const assetId =\n    efg?.xpv_asset_id != null ? String(efg.xpv_asset_id) : null;\n  const durationS = efg?.duration_s != null ? Number(efg.duration_s) : null;\n  const dedupeKey = assetId\n    ? `asset:${assetId}`\n    : fallbackKey({ ...r, _duration_s: durationS });\n  return { ...r, video_url: videoUrl, asset_id: assetId, duration_s: durationS, dedupe_key: dedupeKey, efg_parsed: !!efg };\n});\n\nconst groups = new Map();\nfor (const r of enriched) {\n  if (r.is_catalog_template) continue;\n  const key = r.dedupe_key;\n  if (!groups.has(key)) groups.set(key, []);\n  groups.get(key).push(r);\n}\n\nfunction uniq(arr) {\n  return [...new Set(arr.filter(Boolean))];\n}\n\nconst creatives = [];\nlet efgParsedCount = 0;\nlet videoRows = 0;\n\nfor (const [dedupeKey, members] of groups.entries()) {\n  const withVideo = members.filter((m) => m.media_type === 'video' && m.video_url);\n  videoRows += withVideo.length;\n  if (withVideo.some((m) => m.efg_parsed)) efgParsedCount += 1;\n\n  const ranks = members.map((m) => m.rank);\n  const bestRank = Math.min(...ranks);\n  const avgRank = ranks.reduce((a, b) => a + b, 0) / ranks.length;\n  const oldest = members.reduce((best, m) => {\n    if (m.days_running == null) return best;\n    if (!best || m.days_running > best.days_running) return m;\n    return best;\n  }, null);\n\n  const rep =\n    withVideo.sort((a, b) => a.rank - b.rank)[0] ||\n    members.sort((a, b) => a.rank - b.rank)[0];\n\n  creatives.push({\n    creative_id: rep.asset_id || dedupeKey,\n    dedupe_key: dedupeKey,\n    asset_id: rep.asset_id,\n    duration_s: rep.duration_s,\n    ad_count: uniq(members.map((m) => m.ad_id)).length,\n    asset_row_count: members.length,\n    best_rank: bestRank,\n    avg_rank: Math.round(avgRank * 100) / 100,\n    days_running: oldest?.days_running ?? rep.days_running,\n    oldest_start_date: oldest?.start_date ?? rep.start_date,\n    pages: uniq(members.map((m) => m.page_name)),\n    platforms: uniq(members.flatMap((m) => m.platforms || [])),\n    languages_guess: uniq(members.flatMap((m) => m.language_guess || [])),\n    stores: uniq(members.map((m) => m.store)),\n    representative_ad_id: rep.ad_id,\n    title: rep.title,\n    body: rep.body,\n    cta_button: rep.cta_button,\n    video_url: rep.video_url,\n    media_type: rep.media_type,\n    has_video: !!(rep.media_type === 'video' && rep.video_url),\n    efg_parsed: rep.efg_parsed,\n    is_catalog_template: false,\n  });\n}\n\nconst adCountVals = creatives.map((c) => c.ad_count);\nconst longevityVals = creatives.map((c) => c.days_running || 0);\nconst minCount = Math.min(...adCountVals);\nconst maxCount = Math.max(...adCountVals);\nconst minDays = Math.min(...longevityVals);\nconst maxDays = Math.max(...longevityVals);\n\nfunction scaleMinMax(val, min, max) {\n  if (max <= min) return 1;\n  return (val - min) / (max - min);\n}\n\nfor (const c of creatives) {\n  const bestRankScore =\n    N <= 1 ? 1 : 1 - (c.best_rank - 1) / (N - 1);\n  const adCountScore = scaleMinMax(c.ad_count, minCount, maxCount);\n  const longevityScore = scaleMinMax(c.days_running || 0, minDays, maxDays);\n  c.market_score =\n    Math.round(\n      (marketWeights.best_rank * bestRankScore +\n        marketWeights.ad_count * adCountScore +\n        marketWeights.longevity * longevityScore) *\n        10000,\n    ) / 10000;\n  c.best_rank_score = Math.round(bestRankScore * 10000) / 10000;\n  c.ad_count_score = Math.round(adCountScore * 10000) / 10000;\n  c.longevity_score = Math.round(longevityScore * 10000) / 10000;\n}\n\ncreatives.sort((a, b) => {\n  if (b.market_score !== a.market_score) return b.market_score - a.market_score;\n  return a.best_rank - b.best_rank;\n});\n\nlet selected = 0;\nconst out = creatives.map((c, idx) => {\n  const selectedForGemini =\n    c.has_video && selected < maxAnalyze;\n  if (selectedForGemini) selected += 1;\n  return {\n    json: {\n      ...c,\n      market_rank: idx + 1,\n      selected_for_gemini: selectedForGemini,\n      scrape_ad_count: N,\n      dedupe_stats: idx === 0 ? {\n        total_asset_rows: rows.length,\n        unique_creatives: creatives.length,\n        creatives_with_video: creatives.filter((x) => x.has_video).length,\n        creatives_without_video: creatives.filter((x) => !x.has_video).length,\n        efg_parse_rate_among_video_creatives: creatives.filter((x) => x.has_video).length\n          ? Math.round((efgParsedCount / creatives.filter((x) => x.has_video).length) * 100) / 100\n          : 0,\n        using_asset_id_dedupe: creatives.filter((x) => x.asset_id).length,\n        fallback_dedupe_keys: creatives.filter((x) => !x.asset_id).length,\n      } : undefined,\n    },\n  };\n});\n\nreturn out;"
+      },
+      "id": "d0051d13-cfac-418e-a3cd-6568cdb0e664",
+      "name": "Dedupe creatives",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1744,
+        -288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.selected_for_gemini }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            },
+            {
+              "leftValue": "={{ $json.has_video }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "bab4c3eb-aeb5-4cd4-a3fc-2b1f12fcd456",
+      "name": "Filter for Gemini",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.4,
+      "position": [
+        2240,
+        -208
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "78d85d9d-b507-403a-966f-6b0849a78725",
+      "name": "Loop creatives",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2448,
+        -208
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "video",
+        "operation": "analyze",
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "models/gemini-3.5-flash-lite",
+          "cachedResultName": "Gemini 3.5 Flash Lite"
+        },
+        "text": "You are a performance-marketing creative analyst reviewing one paid social video ad\nfor MySivi, an AI English-speaking practice app in India (Meta ads, Hindi and regional-language audiences).\n\nWatch the full video, listen to the audio and read all on-screen text. Return ONLY valid JSON matching the provided schema.\n\nRules:\n- HOOK means the first 3 seconds only (what is seen and heard). Everything else describes the full video.\n- Do not invent anything. If something is unclear or inaudible, write \"unclear\" and lower the confidence field.\n- For the CTA, prefer exact on-screen text. If the spoken CTA is muffled, say so and set cta.confidence to \"low\".\n- product_reveal_second: the approximate second at which the brand name or what the app does is first clearly shown or said (integer, or null if never).\n- offer_present is true only if a price, trial or discount is explicitly stated.\n- claims_made: list factual claims the ad makes (e.g. user counts) exactly as stated. These are not verified.\n- Scores are integers 1 to 10 and must be justified in one short sentence each, citing something concrete from the video:\n  hook = would a viewer stop scrolling within 3 seconds;\n  clarity = is it clear what the product is and does;\n  offer = how compelling and clear is the offer or reason to act now;\n  cta = how clear and easy is the next step;\n  local_fit = how natural the language, setting and references are for the target audience.\n- Be critical. Average ads should score 4 to 6. Reserve 9 to 10 for exceptional execution.\n\nReturn JSON exactly in this shape:\n{\n  \"hook\": {\"first_3s_visual\":\"\",\"first_3s_spoken\":\"\",\"hook_type\":\"\",\"scroll_stop_reason\":\"\"},\n  \"body\": {\"summary\":\"\",\"offer_present\":true,\"offer_text\":\"\",\"claims_made\":[]},\n  \"cta\": {\"spoken\":\"\",\"on_screen\":\"\",\"confidence\":\"low\"},\n  \"language\":\"\",\"tone\":\"\",\"target_viewer\":\"\",\n  \"product_reveal_second\":0,\"ad_format\":\"\",\n  \"scores\":{\"hook\":0,\"clarity\":0,\"offer\":0,\"cta\":0,\"local_fit\":0}\n}",
+        "inputType": "binary",
+        "options": {
+          "maxOutputTokens": 4096
+        }
+      },
+      "id": "74b21511-996e-4af9-8267-cc0cf1d36796",
+      "name": "Analyze video Gemini",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        2688,
+        -288
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "",
+          "name": "Google Gemini API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const creative = $('Loop creatives').item.json;\nconst geminiOut = $input.first().json;\n\nfunction extractText(out) {\n  if (!out) return '';\n  if (typeof out.content === 'string') return out.content;\n  if (Array.isArray(out.content?.parts)) {\n    const joined = out.content.parts\n      .map((p) => (p && typeof p.text === 'string' ? p.text : ''))\n      .join('');\n    if (joined) return joined;\n  }\n  if (out.text) return out.text;\n  if (Array.isArray(out.candidates?.[0]?.content?.parts)) {\n    const joined = out.candidates[0].content.parts\n      .map((p) => (p && typeof p.text === 'string' ? p.text : ''))\n      .join('');\n    if (joined) return joined;\n  }\n  return '';\n}\n\nif (geminiOut.error) {\n  return [\n    {\n      json: {\n        ...creative,\n        gemini_status: 'api_error',\n        gemini_error: String(geminiOut.error),\n        gemini_analysis: null,\n      },\n    },\n  ];\n}\n\nconst rawText = extractText(geminiOut).trim();\nlet analysis = null;\nlet status = 'ok';\nlet errorMessage = null;\n\nif (!rawText) {\n  status = 'empty_response';\n  errorMessage = 'No text in Gemini response';\n} else {\n  try {\n    const cleaned = rawText\n      .replace(/^```json\\s*/i, '')\n      .replace(/^```\\s*/i, '')\n      .replace(/\\s*```$/i, '')\n      .trim();\n    analysis = JSON.parse(cleaned);\n  } catch (e) {\n    status = 'parse_failed';\n    errorMessage = String(e.message || e);\n  }\n}\n\nconst parsed = {\n  ...creative,\n  gemini_status: status,\n  gemini_error: errorMessage,\n  gemini_raw_preview: status === 'ok' ? undefined : rawText.slice(0, 1500),\n  gemini_analysis: analysis,\n};\n\nconst staticData = $getWorkflowStaticData('global');\nif (!Array.isArray(staticData.geminiParseResults)) {\n  staticData.geminiParseResults = [];\n}\nstaticData.geminiParseResults.push(parsed);\n\nreturn [{ json: parsed }];"
+      },
+      "id": "8028f1fa-344c-4645-9905-141d88c19fd7",
+      "name": "Parse Gemini JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2912,
+        -288
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "14d28110-2b91-4d89-a388-e314563fd949",
+      "name": "Wait rate limit",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.2,
+      "position": [
+        3136,
+        -288
+      ],
+      "webhookId": "bdf581e1-fffd-4ca1-b10c-442e42b76830"
+    },
+    {
+      "parameters": {
+        "jsCode": "const config = $('Workflow Config1').first().json;\nconst weights = config.weights || { market: 0.5, creative: 0.5 };\nconst creativeWeights = config.creative_weights || {\n  hook: 0.3,\n  clarity: 0.2,\n  offer: 0.15,\n  cta: 0.15,\n  local_fit: 0.2,\n};\n\nconst staticData = $getWorkflowStaticData('global');\nconst analyses = Array.isArray(staticData.geminiParseResults)\n  ? staticData.geminiParseResults\n  : $('Parse Gemini JSON')\n      .all()\n      .map((i) => i.json);\nstaticData.geminiParseResults = [];\n\nconst creatives = $('Dedupe creatives')\n  .all()\n  .map((i) => ({ ...i.json }));\nconst analysisById = new Map();\nfor (const row of analyses) {\n  const key = row.creative_id || row.dedupe_key;\n  if (key) analysisById.set(String(key), row);\n}\n\nfunction creativeScoreFromAnalysis(analysis) {\n  if (!analysis?.scores) return null;\n  const s = analysis.scores;\n  const sum =\n    (creativeWeights.hook * Number(s.hook || 0) +\n      creativeWeights.clarity * Number(s.clarity || 0) +\n      creativeWeights.offer * Number(s.offer || 0) +\n      creativeWeights.cta * Number(s.cta || 0) +\n      creativeWeights.local_fit * Number(s.local_fit || 0)) /\n    10;\n  return Math.round(sum * 10000) / 10000;\n}\n\nconst enriched = creatives.map((c) => {\n  const key = String(c.creative_id || c.dedupe_key);\n  const row = analysisById.get(key);\n  const analysis = row?.gemini_analysis;\n  const creativeScore = creativeScoreFromAnalysis(analysis);\n  const analysed = creativeScore != null && row?.gemini_status === 'ok';\n  const marketScore = Number(c.market_score) || 0;\n  const finalScore =\n    analysed && creativeScore != null\n      ? Math.round(\n          (weights.market * marketScore + weights.creative * creativeScore) * 10000,\n        ) / 10000\n      : null;\n\n  return {\n    ...c,\n    gemini_status: row?.gemini_status || (c.selected_for_gemini ? 'not_run' : 'skipped'),\n    gemini_analysis: analysis || null,\n    creative_score: creativeScore,\n    final_score: finalScore,\n    analysed,\n    hook_summary: analysis?.hook?.scroll_stop_reason || null,\n    body_summary: analysis?.body?.summary || null,\n    cta_on_screen: analysis?.cta?.on_screen || null,\n    score_disagreement: false,\n  };\n});\n\nconst analysedRows = enriched.filter((r) => r.analysed);\nconst byMarket = [...analysedRows].sort((a, b) => b.market_score - a.market_score);\nconst byCreative = [...analysedRows].sort(\n  (a, b) => (b.creative_score || 0) - (a.creative_score || 0),\n);\nconst topMarket = byMarket[0];\nconst topCreative = byCreative[0];\nif (topMarket && topCreative && topMarket.creative_id !== topCreative.creative_id) {\n  for (const r of enriched) {\n  const isTopM = r.creative_id === topMarket.creative_id;\n  const isTopC = r.creative_id === topCreative.creative_id;\n    if (isTopM && !isTopC) r.score_disagreement = true;\n    if (isTopC && !isTopM) r.score_disagreement = true;\n  }\n}\n\nconst ranked = [...enriched].sort((a, b) => {\n  const af = a.final_score;\n  const bf = b.final_score;\n  if (af != null && bf != null && bf !== af) return bf - af;\n  if (af != null && bf == null) return -1;\n  if (af == null && bf != null) return 1;\n  if (b.market_score !== a.market_score) return b.market_score - a.market_score;\n  return a.best_rank - b.best_rank;\n});\n\nreturn ranked.map((r, idx) => ({\n  json: {\n    ...r,\n    final_rank: idx + 1,\n    is_winner: idx === 0,\n    is_runner_up: idx === 1,\n    run_summary:\n      idx === 0\n        ? {\n            creatives_total: enriched.length,\n            creatives_analysed: analysedRows.length,\n            winner_creative_id: ranked[0]?.creative_id,\n            winner_final_score: ranked[0]?.final_score,\n          }\n        : undefined,\n  },\n}));"
+      },
+      "id": "4f104089-bf79-4b84-a66d-3adba783e2e9",
+      "name": "Score and rank",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3280,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const config = $('Workflow Config1').first().json;\nconst rows = $('Score and rank').all().map((i) => i.json);\nconst winner = rows.find((r) => r.is_winner) || rows[0];\nconst runner = rows.find((r) => r.is_runner_up) || rows[1];\nconst analysed = rows.filter((r) => r.analysed);\nconst summary = rows[0]?.run_summary || {};\n\nfunction esc(s) {\n  return String(s ?? '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;');\n}\n\nfunction hookBodyCta(r) {\n  const a = r.gemini_analysis;\n  if (!a) {\n    return {\n      hook: r.hook_summary || '\u2014',\n      body: r.body_summary || r.body || '\u2014',\n      cta: r.cta_on_screen || r.cta_button || '\u2014',\n    };\n  }\n  return {\n    hook: [a.hook?.first_3s_visual, a.hook?.first_3s_spoken]\n      .filter(Boolean)\n      .join(' / ') || '\u2014',\n    body: a.body?.summary || '\u2014',\n    cta: a.cta?.on_screen || a.cta?.spoken || r.cta_button || '\u2014',\n  };\n}\n\nfunction avg(nums) {\n  const v = nums.filter((n) => typeof n === 'number' && !Number.isNaN(n));\n  if (!v.length) return null;\n  return v.reduce((a, b) => a + b, 0) / v.length;\n}\n\nfunction buildInsights(analysed, allRows) {\n  const observations = [];\n  if (!analysed || analysed.length < 2) {\n    observations.push(\n      'Fewer than two creatives were fully analysed \u2014 cross-creative pattern notes are limited for this run.',\n    );\n    return observations;\n  }\n\n  const reveal = analysed\n    .map((r) => ({\n      rank: r.best_rank,\n      sec: r.gemini_analysis?.product_reveal_second,\n    }))\n    .filter((x) => x.sec != null && typeof x.sec === 'number');\n\n  if (reveal.length >= 3) {\n    const early = reveal.filter((x) => x.sec <= 12);\n    const late = reveal.filter((x) => x.sec >= 20);\n    if (early.length && late.length) {\n      const e = avg(early.map((x) => x.rank));\n      const l = avg(late.map((x) => x.rank));\n      if (e != null && l != null) {\n        observations.push(\n          `Product reveal timing: ${early.length} creatives show the app/brand by \u226412s (avg library best_rank ${e.toFixed(1)}) vs ${late.length} at \u226520s (avg best_rank ${l.toFixed(1)}). In this scrape, ${e < l ? 'earlier' : 'later'} reveal aligns with the impression-sort rank proxy.`,\n        );\n      }\n    }\n  }\n\n  const offerYes = analysed.filter((r) => r.gemini_analysis?.body?.offer_present === true);\n  const offerNo = analysed.filter((r) => r.gemini_analysis?.body?.offer_present === false);\n  if (offerYes.length && offerNo.length) {\n    const yo = avg(offerYes.map((r) => r.best_rank));\n    const no = avg(offerNo.map((r) => r.best_rank));\n    if (yo != null && no != null) {\n      observations.push(\n        `Explicit offer stated: ${offerYes.length} creatives (${offerYes.map((r) => `#${r.best_rank}`).join(', ')}) vs ${offerNo.length} without (${offerNo.map((r) => `#${r.best_rank}`).join(', ')}). Avg best_rank ${yo.toFixed(1)} with offer vs ${no.toFixed(1)} without.`,\n      );\n    }\n  }\n\n  const langBuckets = new Map();\n  for (const r of analysed) {\n    const label =\n      r.gemini_analysis?.language ||\n      (Array.isArray(r.languages_guess) ? r.languages_guess.join('+') : '') ||\n      'unknown';\n    const key = String(label).slice(0, 40);\n    if (!langBuckets.has(key)) langBuckets.set(key, []);\n    langBuckets.get(key).push(r.best_rank);\n  }\n  if (langBuckets.size >= 2) {\n    const parts = [...langBuckets.entries()]\n      .map(([lang, ranks]) => `${lang}: n=${ranks.length}, avg best_rank ${avg(ranks)?.toFixed(1)}`)\n      .slice(0, 4);\n    observations.push(`Language mix among analysed videos: ${parts.join('; ')}.`);\n  }\n\n  let callLike = 0;\n  for (const r of analysed) {\n    const ht = String(r.gemini_analysis?.hook?.hook_type || '').toLowerCase();\n    const spoken = String(r.gemini_analysis?.hook?.first_3s_spoken || '').toLowerCase();\n    if (\n      ht.includes('call') ||\n      ht.includes('phone') ||\n      spoken.includes('hello') ||\n      ht.includes('eavesdrop')\n    ) {\n      callLike += 1;\n    }\n  }\n  if (callLike > 0) {\n    observations.push(\n      `Hook format: ${callLike} of ${analysed.length} analysed creatives open with a phone-call / eavesdrop-style hook (Gemini hook_type or first-3s audio).`,\n    );\n  }\n\n  const topMarket = [...analysed].sort((a, b) => b.market_score - a.market_score)[0];\n  const topCreative = [...analysed].sort(\n    (a, b) => (b.creative_score || 0) - (a.creative_score || 0),\n  )[0];\n  if (\n    topMarket &&\n    topCreative &&\n    String(topMarket.creative_id) !== String(topCreative.creative_id)\n  ) {\n    observations.push(\n      `Score tension: top market proxy is creative ${topMarket.creative_id} (market_score ${topMarket.market_score}, best_rank ${topMarket.best_rank}) vs top Gemini rubric ${topCreative.creative_id} (creative_score ${topCreative.creative_score}).`,\n    );\n  }\n\n  const failed = allRows.filter((r) => r.selected_for_gemini && r.gemini_status !== 'ok');\n  if (failed.length) {\n    observations.push(\n      `${failed.length} selected creatives were not fully scored (status: ${[...new Set(failed.map((r) => r.gemini_status))].join(', ')}).`,\n    );\n  }\n\n  return observations.slice(0, 6);\n}\n\nconst insightLines = buildInsights(analysed, rows);\nconst insightsHtml = insightLines.map((line) => `<li>${esc(line)}</li>`).join('\\n');\n\nfunction whyWinner(w, runnerUp) {\n  if (!w || !runnerUp) {\n    return 'Top hybrid final_score among Gemini-analysed video creatives in this run.';\n  }\n  const parts = [];\n  if (w.final_score != null && runnerUp.final_score != null) {\n    parts.push(\n      `final_score ${w.final_score} vs runner-up ${runnerUp.final_score}`,\n    );\n  }\n  if (w.market_score > runnerUp.market_score) {\n    parts.push('stronger library rank / duplication / longevity proxy');\n  } else if (w.creative_score > runnerUp.creative_score) {\n    parts.push('stronger Gemini creative rubric');\n  }\n  if (w.score_disagreement || runnerUp.score_disagreement) {\n    parts.push('note: market-leading and creative-leading ads differ \u2014 hybrid score picks the balance');\n  }\n  return parts.join('; ') || 'Top hybrid score in this sample.';\n}\n\nconst tableRows = analysed\n  .sort((a, b) => (a.final_rank || 999) - (b.final_rank || 999))\n  .map((r) => {\n    const hbc = hookBodyCta(r);\n    return `<tr>\n      <td>${esc(r.final_rank)}</td>\n      <td>${esc(r.creative_id)}</td>\n      <td>${esc((r.languages_guess || []).join(', '))}</td>\n      <td>${esc(r.gemini_analysis?.ad_format || '\u2014')}</td>\n      <td>${esc(r.best_rank)}</td>\n      <td>${esc(r.ad_count)}</td>\n      <td>${esc(r.days_running)}</td>\n      <td>${esc(r.creative_score)}</td>\n      <td>${esc(r.final_score)}</td>\n    </tr>`;\n  })\n  .join('\\n');\n\nconst analysedDetail = analysed\n  .sort((a, b) => (a.final_rank || 999) - (b.final_rank || 999))\n  .map((r) => {\n    const h = hookBodyCta(r);\n    return `<h3>Creative ${esc(r.creative_id)} (final rank ${esc(r.final_rank)})</h3>\n    <p><strong>Hook:</strong> ${esc(h.hook)}</p>\n    <p><strong>Body:</strong> ${esc(h.body)}</p>\n    <p><strong>CTA:</strong> ${esc(h.cta)}</p>`;\n  })\n  .join('\\n');\n\nconst w = winner ? hookBodyCta(winner) : { hook: '\u2014', body: '\u2014', cta: '\u2014' };\nconst ru = runner ? hookBodyCta(runner) : null;\n\nconst html = `<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\" />\n  <title>MySivi Ad Library Analysis</title>\n  <style>\n    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.45; color: #111; }\n    h1 { font-size: 1.6rem; } h2 { margin-top: 2rem; font-size: 1.2rem; }\n    table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }\n    th, td { border: 1px solid #ccc; padding: 0.4rem 0.5rem; text-align: left; }\n    th { background: #f4f4f4; }\n    .note { background: #fff8e6; padding: 0.75rem; border-radius: 6px; }\n    .winner { background: #f0fdf4; padding: 1rem; border-radius: 8px; }\n  </style>\n</head>\n<body>\n  <h1>MySivi Meta Ad Library \u2014 Creative Analysis</h1>\n  <p>Scrape: ${esc(config.ad_library_url)}<br/>\n     Date: ${esc(config.scrape_date)} \u00b7 Ads in sample: ${esc(summary.scrape_ad_count || rows[0]?.scrape_ad_count || '\u2014')} \u00b7 Unique creatives: ${esc(summary.creatives_total || rows.length)} \u00b7 Gemini analysed: ${esc(summary.creatives_analysed || analysed.length)}</p>\n\n  <div class=\"note\">\n    <strong>Method.</strong>\n    <ol>\n      <li>Scrape MySivi India Ad Library (active, sorted by total impressions proxy) via Apify.</li>\n      <li>Clean to one row per ad\u00d7media; flag catalog templates.</li>\n      <li>Dedupe video creatives by <code>xpv_asset_id</code> from the Facebook <code>efg</code> param; compute market score.</li>\n      <li>Download and analyse up to ${esc(config.max_creatives_to_analyze)} top video creatives with Gemini (${esc(config.gemini_model || 'models/gemini-3.5-flash-lite')}).</li>\n      <li>Blend 50/50 market + creative scores; export HTML + JSON.</li>\n    </ol>\n    Meta does not expose impression counts for these India library ads \u2014 sort rank is a proxy, not verified spend.\n  </div>\n\n  <h2>Winner</h2>\n  <div class=\"winner\">\n    <p><strong>Creative ID:</strong> ${esc(winner?.creative_id)} \u00b7 <strong>Final score:</strong> ${esc(winner?.final_score)} (market ${esc(winner?.market_score)}, creative ${esc(winner?.creative_score)})</p>\n    <p><strong>Hook:</strong> ${esc(w.hook)}</p>\n    <p><strong>Body:</strong> ${esc(w.body)}</p>\n    <p><strong>CTA:</strong> ${esc(w.cta)}</p>\n    <p><strong>Why it won:</strong> ${esc(whyWinner(winner, runner))}</p>\n  </div>\n\n  ${\n    ru\n      ? `<h2>Runner-up</h2>\n  <p><strong>Creative ID:</strong> ${esc(runner.creative_id)} \u00b7 Final ${esc(runner.final_score)}</p>\n  <p>Hook: ${esc(ru.hook)} \u00b7 Body: ${esc(ru.body)} \u00b7 CTA: ${esc(ru.cta)}</p>`\n      : ''\n  }\n\n  <h2>Ranking (analysed creatives)</h2>\n  <table>\n    <thead><tr>\n      <th>Rank</th><th>Creative</th><th>Language guess</th><th>Format</th>\n      <th>Best ad rank</th><th># Ads</th><th>Days running</th><th>Creative score</th><th>Final</th>\n    </tr></thead>\n    <tbody>${tableRows}</tbody>\n  </table>\n\n  <h2>Hook / body / CTA (analysed)</h2>\n  ${analysedDetail}\n\n  <h2>Patterns (this run)</h2>\n  <ul>${insightsHtml}</ul>\n\n  <h2>Limitations</h2>\n  <ul>\n    <li>Sample size limited to ${esc(config.results_limit)} ads from a larger active library.</li>\n    <li>Video URLs expire; re-scrape required for re-analysis.</li>\n    <li>Gemini may mis-transcribe audio; claims in ads are model-reported, not verified.</li>\n    <li>Catalog/dynamic product ads excluded from dedupe where flagged.</li>\n    <li>Image-only / non-video creatives are not Gemini-analysed (listed with <code>gemini_status: skipped</code>).</li>\n    <li>Patterns above describe this sample only (N=${esc(config.results_limit)} ads), not the full ~630-ad library.</li>\n  </ul>\n</body>\n</html>`;\n\nconst stripped = rows.map((r) => {\n  const { video_url, gemini_raw_preview, ...rest } = r;\n  return rest;\n});\n\nreturn [\n  {\n    json: {\n      report_html: html,\n      results_json: stripped,\n      insights: insightLines,\n      report_meta: {\n        generated_at: new Date().toISOString(),\n        winner_creative_id: winner?.creative_id,\n        winner_final_score: winner?.final_score,\n        execution_note: 'Regenerate by running the workflow; download HTML from Report HTML file.',\n      },\n    },\n  },\n];"
+      },
+      "id": "dd1c7ef0-a6c1-48cf-953e-7c54936c5e36",
+      "name": "Build HTML report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3744,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "report_html",
+        "options": {
+          "fileName": "mysivi_ad_analysis_report.html"
+        }
+      },
+      "id": "fffecb1c-eb94-49d3-ac5a-05021bd71dfc",
+      "name": "Report HTML file",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.2,
+      "position": [
+        3968,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Loop creatives').item.json.video_url }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "8cdde47f-9f70-458e-b1b1-bbe740ddabd3",
+      "name": "Download video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2544,
+        -288
+      ]
+    }
+  ],
+  "connections": {
+    "Apify Facebook Ads Scrape": {
+      "main": [
+        [
+          {
+            "node": "Clean and enrich ads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean and enrich ads": {
+      "main": [
+        [
+          {
+            "node": "Dedupe creatives",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Workflow Config1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Workflow Config1": {
+      "main": [
+        [
+          {
+            "node": "Apify Facebook Ads Scrape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dedupe creatives": {
+      "main": [
+        [
+          {
+            "node": "Filter for Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter for Gemini": {
+      "main": [
+        [
+          {
+            "node": "Loop creatives",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze video Gemini": {
+      "main": [
+        [
+          {
+            "node": "Parse Gemini JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Gemini JSON": {
+      "main": [
+        [
+          {
+            "node": "Wait rate limit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait rate limit": {
+      "main": [
+        [
+          {
+            "node": "Loop creatives",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score and rank": {
+      "main": [
+        [
+          {
+            "node": "Build HTML report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build HTML report": {
+      "main": [
+        [
+          {
+            "node": "Report HTML file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop creatives": {
+      "main": [
+        [
+          {
+            "node": "Score and rank",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Download video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download video": {
+      "main": [
+        [
+          {
+            "node": "Analyze video Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionTimeout": 900,
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
